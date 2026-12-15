@@ -27,12 +27,32 @@ const storage = multer.diskStorage({
 const upload = multer({ storage });
 
 // Helper functions to resolve absolute image URLs dynamically (including default grayscale SVG)
+const LOCAL_HOST_PATTERN = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+
+// Public base URL of this API. Behind a TLS-terminating proxy req.protocol can still be
+// "http", which produced http:// image links (extra redirect / mixed-content risk), so
+// every non-local host is always served over https.
+const getHostUrl = (req) => {
+  const host = req.get('host');
+  const protocol = LOCAL_HOST_PATTERN.test(host) ? req.protocol : 'https';
+  return `${protocol}://${host}`;
+};
+
 const mapProductImage = (prod, req) => {
   if (!prod) return prod;
-  const hostUrl = `${req.protocol}://${req.get('host')}`;
-  const imageUrl = prod.imageUrl
-    ? (prod.imageUrl.startsWith('http') ? prod.imageUrl : `${hostUrl}${prod.imageUrl}`)
-    : `${hostUrl}/uploads/default-product.svg`;
+  const hostUrl = getHostUrl(req);
+  let imageUrl;
+  if (!prod.imageUrl) {
+    imageUrl = `${hostUrl}/uploads/default-product.svg`;
+  } else if (prod.imageUrl.startsWith('http')) {
+    // Upgrade previously stored http:// links that point at our own host
+    const ownHttp = `http://${req.get('host')}/`;
+    imageUrl = prod.imageUrl.startsWith(ownHttp) && !LOCAL_HOST_PATTERN.test(req.get('host'))
+      ? `${hostUrl}/${prod.imageUrl.slice(ownHttp.length)}`
+      : prod.imageUrl;
+  } else {
+    imageUrl = `${hostUrl}${prod.imageUrl}`;
+  }
   return {
     ...prod,
     imageUrl

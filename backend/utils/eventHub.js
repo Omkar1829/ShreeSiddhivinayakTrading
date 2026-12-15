@@ -32,7 +32,8 @@ const broadcast = (event, data) => {
   try {
     const io = getIO();
     if (io) {
-      io.emit(event, data);
+      // Staff events only: don't leak other customers' order activity to every connected socket
+      io.to('admins').emit(event, data);
       console.log(`[EventHub] Dispatched event '${event}' to Socket.IO channel.`);
     }
   } catch (err) {

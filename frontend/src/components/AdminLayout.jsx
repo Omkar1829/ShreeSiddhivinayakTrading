@@ -4,6 +4,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { setSettings } from '../store/storeSlice';
 import { clearCredentials } from '../store/authSlice';
 import api, { API_BASE_URL } from '../services/api';
+import { authStorage } from '../utils/authStorage';
 import { toast } from '../utils/toast';
 import { io } from 'socket.io-client';
 import {
@@ -153,7 +154,7 @@ export default function AdminLayout({ children }) {
     let unsubscribeFcm = () => {};
 
     try {
-      const token = localStorage.getItem('accessToken');
+      const token = authStorage.getAccessToken();
       socket = io(API_BASE_URL, {
         auth: { token: `Bearer ${token}` }
       });

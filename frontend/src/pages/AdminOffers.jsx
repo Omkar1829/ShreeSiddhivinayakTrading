@@ -474,7 +474,7 @@ export default function AdminOffers() {
                             />
                             <div className="h-8 w-8 rounded-lg bg-gray-100 overflow-hidden shrink-0 flex items-center justify-center border border-gray-200">
                               {prod.imageUrl ? (
-                                <img src={prod.imageUrl} alt={prod.name} className="h-full w-full object-contain" />
+                                <img src={prod.imageUrl} alt={prod.name} loading="lazy" decoding="async" className="h-full w-full object-contain" />
                               ) : (
                                 <span className="text-[9px] font-bold text-gray-400">{prod.name.slice(0, 2)}</span>
                               )}

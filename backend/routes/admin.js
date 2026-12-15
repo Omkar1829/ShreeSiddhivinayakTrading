@@ -609,7 +609,7 @@ router.post('/orders/manual', validate(manualOrderSchema), async (req, res) => {
       await Promise.all(deductions);
 
       // Generate order number
-      const orderNumber = `SST-MAN-${Date.now().toString().slice(-6)}`;
+      const orderNumber = `SST-MAN-${Date.now().toString().slice(-6)}${require('crypto').randomInt(10, 100)}`;
 
       const createdOrder = await tx.order.create({
         data: {

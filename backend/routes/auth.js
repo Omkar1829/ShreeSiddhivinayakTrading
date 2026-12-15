@@ -94,6 +94,22 @@ router.post('/otp/request', authLimiter, validate(otpRequestSchema), async (req,
     });
   }
 
+  // Deactivated (soft-deleted) accounts are hidden from normal lookups, so without this
+  // check they would be treated as brand-new users and fail later with a confusing error.
+  const deactivated = await prisma.user.findFirst({
+    where: { phone: formattedPhone, deletedAt: { not: null } },
+    select: { id: true }
+  });
+  if (deactivated) {
+    return res.status(403).json({
+      success: false,
+      error: {
+        code: 'ACCOUNT_DEACTIVATED',
+        message: 'This account has been deactivated. Please contact the store for help.'
+      }
+    });
+  }
+
   // Check if user is registered
   const user = await prisma.user.findUnique({
     where: { phone: formattedPhone }
@@ -103,6 +119,7 @@ router.post('/otp/request', authLimiter, validate(otpRequestSchema), async (req,
   // Generate cryptographically secure 6-digit OTP code
   const otpCode = generateSecureOtp();
   let sessionId = null;
+  let sendFailed = false;
 
   const hasMinimoth = !!process.env.MINIMOTH_API_KEY;
   const has2Factor = !!process.env.TWOFACTOR_API_KEY;
@@ -115,6 +132,7 @@ router.post('/otp/request', authLimiter, validate(otpRequestSchema), async (req,
         sessionId = minimothRes.otp_id;
       }
     } catch (err) {
+      sendFailed = true;
       console.error('[MiniMoth OTP Error] Failed to send OTP via MiniMoth:', err.message);
     }
   } else if (has2Factor) {
@@ -122,6 +140,7 @@ router.post('/otp/request', authLimiter, validate(otpRequestSchema), async (req,
       // Send OTP strictly using 2Factor R1 Transactional SMS API (TRANS_SMS)
       await sendOtpSmsViaTsms(formattedPhone, otpCode);
     } catch (err) {
+      sendFailed = true;
       console.error('[2Factor OTP Error] Failed to send OTP via Transactional SMS:', err.message);
     }
   } else if (hasTwilio) {
@@ -133,16 +152,32 @@ router.post('/otp/request', authLimiter, validate(otpRequestSchema), async (req,
         `Your Shree Siddhivinayak Trading verification code is: ${otpCode}. It will expire in ${expiryMinutes} minutes.`
       );
     } catch (err) {
+      sendFailed = true;
       console.error('[Twilio OTP Error] Failed to send message via Twilio REST:', err.message);
     }
+  } else if (process.env.NODE_ENV === 'production') {
+    // Never fall back to a mock OTP in production: it would hand out working login codes.
+    console.error('[OTP Error] No SMS provider is configured; refusing to issue OTP in production.');
+    return res.status(503).json({
+      success: false,
+      error: { code: 'OTP_UNAVAILABLE', message: 'Login by OTP is temporarily unavailable. Please try again later.' }
+    });
   } else {
-    // Mock fallback for development
+    // Mock fallback (development only)
     console.log(`[MOCK OTP] Twilio/2Factor/MiniMoth not configured. Generated mock OTP code: ${otpCode} for ${formattedPhone}`);
+  }
+
+  if (sendFailed) {
+    return res.status(502).json({
+      success: false,
+      error: { code: 'OTP_SEND_FAILED', message: 'We could not send the verification code. Please try again in a moment.' }
+    });
   }
 
   createOtpSession(formattedPhone, otpCode, sessionId);
 
-  console.log(`[OTP] Generated verification session for ${formattedPhone}. Provider Session ID: ${sessionId}, Code: ${otpCode}`);
+  // Never log the OTP code itself.
+  console.log(`[OTP] Generated verification session for ${formattedPhone}. Provider Session ID: ${sessionId}`);
 
   return res.json({
     success: true,
@@ -239,6 +274,17 @@ router.post('/otp/verify', authLimiter, validate(otpVerifySchema), async (req, r
     const shouldBeAdmin = adminNumbers.includes(formattedPhone);
 
     if (!user) {
+      const deactivated = await prisma.user.findFirst({
+        where: { phone: formattedPhone, deletedAt: { not: null } },
+        select: { id: true }
+      });
+      if (deactivated) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'ACCOUNT_DEACTIVATED', message: 'This account has been deactivated. Please contact the store for help.' }
+        });
+      }
+
       // Sign a temporary registration token (expires in 10 minutes)
       const registrationToken = jwt.sign(
         { phone: formattedPhone },

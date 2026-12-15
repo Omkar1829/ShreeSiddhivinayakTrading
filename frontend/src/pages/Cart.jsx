@@ -137,7 +137,7 @@ export default function Cart() {
                   {/* Image */}
                   <div className="h-16 w-16 rounded-lg overflow-hidden bg-gray-50 shrink-0 border border-gray-100">
                     {item.imageUrl ? (
-                      <img src={item.imageUrl} alt={item.name} className="h-full w-full object-cover" />
+                      <img src={item.imageUrl} alt={item.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-gray-300 font-bold text-[10px] uppercase bg-gray-100">
                         {item.name.slice(0, 2)}
@@ -224,7 +224,7 @@ export default function Cart() {
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="h-12 w-12 rounded-lg bg-white border border-gray-200 overflow-hidden shrink-0 flex items-center justify-center">
                           {prod.imageUrl ? (
-                            <img src={prod.imageUrl} alt={prod.name} className="h-full w-full object-cover" />
+                            <img src={prod.imageUrl} alt={prod.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
                           ) : (
                             <span className="text-[10px] font-bold text-gray-400">{prod.name.slice(0, 2)}</span>
                           )}

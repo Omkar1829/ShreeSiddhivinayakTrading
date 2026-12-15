@@ -21,9 +21,11 @@ const requireDelivery = (req, res, next) => {
 };
 
 /**
- * Public Scanner: Verify customer's delivery QR code token and mark as DELIVERED
+ * Rider Scanner: Verify customer's delivery QR code token and mark as DELIVERED.
+ * Requires a logged-in delivery rider (assigned to the order) or an admin; otherwise the
+ * customer holding the QR token could mark their own order delivered and skip COD payment.
  */
-router.post('/verify', async (req, res) => {
+router.post('/verify', authenticateToken, requireDelivery, async (req, res) => {
   const { token, codPaymentMode } = req.body;
 
   if (!token) {
@@ -55,11 +57,18 @@ router.post('/verify', async (req, res) => {
       });
     }
 
+    if (oldOrder.deliveryRiderId !== req.user.id && !req.user.isAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'UNAUTHORIZED_RIDER', message: 'This order is not assigned to you.' }
+      });
+    }
+
     if (oldOrder.status === 'DELIVERED') {
       return res.status(400).json({
         success: false,
-        error: { 
-          code: 'ALREADY_DELIVERED', 
+        error: {
+          code: 'ALREADY_DELIVERED',
           message: 'This order has already been verified and marked as delivered.',
           orderNumber: oldOrder.orderNumber,
           recipientName: oldOrder.recipientName,
@@ -97,7 +106,7 @@ router.post('/verify', async (req, res) => {
       action: 'UPDATE',
       oldValues: oldOrder,
       newValues: updatedOrder,
-      userId: null
+      userId: req.user.id
     });
 
     try {

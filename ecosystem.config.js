@@ -3,8 +3,11 @@ module.exports = {
     {
       name: 'siddhivinayak-backend',
       script: 'backend/server.js',
-      instances: 'max',
-      exec_mode: 'cluster',
+      // Keep a single process: OTP sessions, login lockouts, SSE clients and Socket.IO
+      // rooms live in this process's memory. Cluster mode would split them across
+      // workers (OTP verify would randomly fail). Move them to Redis before scaling out.
+      instances: 1,
+      exec_mode: 'fork',
       autorestart: true,
       watch: false,
       max_memory_restart: '500M',

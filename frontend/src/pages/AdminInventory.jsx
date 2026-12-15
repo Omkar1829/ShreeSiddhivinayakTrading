@@ -236,7 +236,7 @@ export default function AdminInventory() {
                     <td className="p-4">
                       <div className="flex items-center gap-3">
                         <div className="h-8 w-8 bg-gray-50 rounded-lg overflow-hidden shrink-0 border border-gray-100">
-                          {v.imageUrl && <img src={v.imageUrl} alt={v.productName} className="h-full w-full object-cover" />}
+                          {v.imageUrl && <img src={v.imageUrl} alt={v.productName} loading="lazy" decoding="async" className="h-full w-full object-cover" />}
                         </div>
                         <span className="font-extrabold text-gray-900">{v.productName}</span>
                       </div>

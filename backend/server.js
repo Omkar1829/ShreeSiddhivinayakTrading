@@ -29,6 +29,11 @@ const http = require('http');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+// The API runs behind a single reverse proxy (Caddy). Trust exactly one hop so
+// req.ip is the real client IP; otherwise every user shares the proxy's IP and
+// the rate limiters count all traffic in one bucket.
+app.set('trust proxy', 1);
+
 // ----------------------------------------------------
 // Global Middlewares
 // ----------------------------------------------------

@@ -819,6 +819,8 @@ export default function AdminCatalogHub({ defaultTab = 'products' }) {
                                     <img
                                       src={prod.imageUrl}
                                       alt={prod.name}
+                                      loading="lazy"
+                                      decoding="async"
                                       className="h-full w-full max-h-full max-w-full object-contain"
                                     />
                                   ) : (

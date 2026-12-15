@@ -141,6 +141,7 @@ export default function ProductCard({ product }) {
             alt={product.name}
             className="h-full w-full max-h-full max-w-full object-contain group-hover:scale-105 transition duration-300"
             loading="lazy"
+            decoding="async"
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-gray-300 font-extrabold text-sm uppercase bg-gray-100">

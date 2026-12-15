@@ -132,7 +132,11 @@ export default function DeliveryScanner() {
         setScanResult('SUCCESS');
       }
     } catch (err) {
-      setErrorMessage(err.message || 'QR verification failed.');
+      setErrorMessage(
+        err.response?.status === 401
+          ? 'Please log in with your delivery rider account to verify deliveries.'
+          : err.message || 'QR verification failed.'
+      );
       setScanResult('ERROR');
     } finally {
       setVerifying(false);

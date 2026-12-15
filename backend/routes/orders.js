@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const express = require('express');
 const yup = require('yup');
 const prisma = require('../config/prisma');
@@ -10,6 +11,23 @@ const router = express.Router();
 // ----------------------------------------------------
 // Helper Functions
 // ----------------------------------------------------
+
+const STORE_TIMEZONE = process.env.STORE_TIMEZONE || 'Asia/Kolkata';
+
+/**
+ * Current date (YYYY-MM-DD) and time (HH:mm, 24h) in the store's timezone.
+ */
+const getStoreTimeParts = (now = new Date()) => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: STORE_TIMEZONE,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  }).formatToParts(now).reduce((acc, p) => { acc[p.type] = p.value; return acc; }, {});
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    time: `${parts.hour}:${parts.minute}`
+  };
+};
 
 /**
  * Checks if the store is currently open based on configuration settings.
@@ -30,12 +48,8 @@ const isStoreOpenNow = async () => {
     const openingTime = settingsMap['opening_time'] || '08:00';
     const closingTime = settingsMap['closing_time'] || '21:00';
 
-    // Parse current hours and minutes
-    const now = new Date();
-    // Use simple local time comparison
-    const currentHour = now.getHours();
-    const currentMinute = now.getMinutes();
-    const currentTimeStr = `${String(currentHour).padStart(2, '0')}:${String(currentMinute).padStart(2, '0')}`;
+    // Compare against the store's local time, not the server's (servers are usually UTC)
+    const currentTimeStr = getStoreTimeParts().time;
 
     return currentTimeStr >= openingTime && currentTimeStr <= closingTime;
   } catch (error) {
@@ -48,9 +62,25 @@ const isStoreOpenNow = async () => {
  * Helper to generate a unique order reference number.
  */
 const generateOrderNumber = async () => {
-  const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const randomSuffix = Math.floor(1000 + Math.random() * 9000); // 4 digit random number
+  const dateStr = getStoreTimeParts().date.replace(/-/g, '');
+  const randomSuffix = crypto.randomInt(100000, 1000000); // 6 digit random number
   return `SST-${dateStr}-${randomSuffix}`;
+};
+
+/**
+ * Runs an order transaction, retrying with a fresh order number if two orders
+ * happened to generate the same one (unique constraint violation, P2002).
+ */
+const withOrderNumberRetry = async (run, attempts = 3) => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      const target = String((error && error.meta && error.meta.target) || '');
+      const isOrderNumberClash = error && error.code === 'P2002' && (target.includes('orderNumber') || target.includes('order_number'));
+      if (!isOrderNumberClash || attempt >= attempts) throw error;
+    }
+  }
 };
 
 // ----------------------------------------------------
@@ -145,7 +175,16 @@ router.get('/:id', async (req, res) => {
  */
 router.post('/', validate(orderSchema), async (req, res) => {
   const userId = req.user.id;
-  const { addressId, paymentMethod, items } = req.body;
+  const { addressId, paymentMethod } = req.body;
+
+  // Merge duplicate lines for the same variant so stock checks use the combined quantity
+  const mergedItems = new Map();
+  for (const item of req.body.items) {
+    const existing = mergedItems.get(item.variantId);
+    if (existing) existing.quantity += item.quantity;
+    else mergedItems.set(item.variantId, { variantId: item.variantId, quantity: item.quantity });
+  }
+  const items = [...mergedItems.values()];
 
   // 1. Check Store Timings
   const open = await isStoreOpenNow();
@@ -172,10 +211,10 @@ router.post('/', validate(orderSchema), async (req, res) => {
     const formattedAddress = `${address.recipientName}, ${address.recipientPhone}, ${address.addressLine1}, ${address.addressLine2 ? address.addressLine2 + ', ' : ''}${address.landmark ? address.landmark + ', ' : ''}${address.city}, ${address.state} - ${address.postalCode}`;
 
     // Execute order processing in single atomic transaction
-    const { newOrder, updatedVariants } = await prisma.$transaction(async (tx) => {
+    const { newOrder, updatedVariants } = await withOrderNumberRetry(() => prisma.$transaction(async (tx) => {
       let totalAccumulated = 0;
       const orderItemsToCreate = [];
-      const stockDeductionUpdates = [];
+      const stockDeductions = [];
       const stockTxLogs = [];
 
       // Batch fetch all cart variants in a single query to eliminate N+1 queries
@@ -211,13 +250,12 @@ router.post('/', validate(orderSchema), async (req, res) => {
           quantity: item.quantity
         });
 
-        // Track variant stock updates (deduct stock)
-        stockDeductionUpdates.push(
-          tx.variant.update({
-            where: { id: variant.id },
-            data: { stock: { decrement: item.quantity } }
-          })
-        );
+        // Track variant stock deductions (applied below with an atomic stock guard)
+        stockDeductions.push({
+          id: variant.id,
+          quantity: item.quantity,
+          label: `${variant.product.name} (${variant.attributeValue})`
+        });
 
         // Track inventory transaction logs
         stockTxLogs.push({
@@ -228,11 +266,26 @@ router.post('/', validate(orderSchema), async (req, res) => {
         });
       }
 
-      // Deduct variant stocks concurrently
-      const updatedVariants = await Promise.all(stockDeductionUpdates);
+      // Deduct stock atomically. The `stock >= quantity` condition is evaluated by the
+      // database at update time, so two simultaneous orders can never oversell the same stock.
+      for (const deduction of stockDeductions) {
+        const result = await tx.variant.updateMany({
+          where: { id: deduction.id, stock: { gte: deduction.quantity } },
+          data: { stock: { decrement: deduction.quantity } }
+        });
+        if (result.count === 0) {
+          throw new Error(`INSUFFICIENT_STOCK|${deduction.label} is out of stock or has insufficient quantity.`);
+        }
+      }
+      const updatedVariants = await tx.variant.findMany({
+        where: { id: { in: stockDeductions.map(d => d.id) } }
+      });
 
       // Generate order number
       const orderNumber = await generateOrderNumber();
+
+      // Delivery is free for now (checkout UI shows "Shipping Fees: FREE")
+      const deliveryCharge = 0;
 
       // Create Order & OrderItems in database
       const createdOrder = await tx.order.create({
@@ -261,7 +314,7 @@ router.post('/', validate(orderSchema), async (req, res) => {
       });
 
       return { newOrder: createdOrder, updatedVariants };
-    }, { maxWait: 10000, timeout: 30000 });
+    }, { maxWait: 10000, timeout: 30000 }));
 
     // Log audit trail
     await logAudit(null, {

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import store from '../store';
 import { clearCredentials, setCredentials } from '../store/authSlice';
+import { authStorage } from '../utils/authStorage';
 
 import { API_BASE_URL } from '../config';
 export { API_BASE_URL };
@@ -15,7 +16,7 @@ const api = axios.create({
 // Request Interceptor: Attach JWT Access Token
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('accessToken');
+    const token = authStorage.getAccessToken();
     if (token) {
       config.headers['Authorization'] = `Bearer ${token}`;
     }
@@ -60,7 +61,7 @@ api.interceptors.response.use(
       originalRequest._retry = true;
       isRefreshing = true;
 
-      const refreshToken = localStorage.getItem('refreshToken');
+      const refreshToken = authStorage.getRefreshToken();
       if (!refreshToken) {
         store.dispatch(clearCredentials());
         isRefreshing = false;
@@ -71,7 +72,7 @@ api.interceptors.response.use(
         const res = await axios.post(`${API_BASE_URL}/api/auth/token/refresh`, { refreshToken });
         if (res.data.success) {
           const newAccessToken = res.data.accessToken;
-          const user = JSON.parse(localStorage.getItem('user'));
+          const user = authStorage.getUser();
 
           store.dispatch(
             setCredentials({

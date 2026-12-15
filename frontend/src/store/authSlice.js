@@ -1,10 +1,11 @@
 import { createSlice } from '@reduxjs/toolkit';
+import { authStorage } from '../utils/authStorage';
 
 const initialState = {
-  accessToken: localStorage.getItem('accessToken') || null,
-  refreshToken: localStorage.getItem('refreshToken') || null,
-  user: JSON.parse(localStorage.getItem('user')) || null,
-  isAuthenticated: !!localStorage.getItem('accessToken'),
+  accessToken: authStorage.getAccessToken() || null,
+  refreshToken: authStorage.getRefreshToken() || null,
+  user: authStorage.getUser(),
+  isAuthenticated: !!authStorage.getAccessToken(),
   loading: false,
   error: null
 };
@@ -21,13 +22,11 @@ const authSlice = createSlice({
       state.isAuthenticated = true;
       state.error = null;
 
-      localStorage.setItem('accessToken', accessToken);
-      localStorage.setItem('refreshToken', refreshToken);
-      localStorage.setItem('user', JSON.stringify(user));
+      authStorage.save({ accessToken, refreshToken, user });
     },
     updateProfile: (state, action) => {
       state.user = { ...state.user, ...action.payload };
-      localStorage.setItem('user', JSON.stringify(state.user));
+      authStorage.setUser(state.user);
     },
     clearCredentials: (state) => {
       state.accessToken = null;
@@ -35,9 +34,7 @@ const authSlice = createSlice({
       state.user = null;
       state.isAuthenticated = false;
 
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem('user');
+      authStorage.clear();
     },
     setAuthLoading: (state, action) => {
       state.loading = action.payload;

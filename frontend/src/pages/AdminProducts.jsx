@@ -547,7 +547,7 @@ export default function AdminProducts() {
                     <div className="flex items-center gap-3">
                       <div className="h-10 w-10 bg-gray-50 border rounded-lg overflow-hidden shrink-0 flex items-center justify-center p-0.5">
                         {prod.imageUrl ? (
-                          <img src={prod.imageUrl} alt={prod.name} className="h-full w-full max-h-full max-w-full object-contain" />
+                          <img src={prod.imageUrl} alt={prod.name} loading="lazy" decoding="async" className="h-full w-full max-h-full max-w-full object-contain" />
                         ) : (
                           <span className="text-gray-400 font-bold uppercase text-[9px]">{prod.name.slice(0, 2)}</span>
                         )}

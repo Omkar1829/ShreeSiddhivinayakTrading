@@ -789,7 +789,7 @@ export default function AdminPOS({ onClose }) {
                   <div key={item.variantId} className="flex items-center gap-2.5 p-2 hover:bg-gray-50/70 rounded-xl transition">
                     <div className="h-9 w-9 rounded-lg bg-gray-100 overflow-hidden shrink-0 border border-gray-200 flex items-center justify-center p-0.5">
                       {item.imageUrl ? (
-                        <img src={item.imageUrl} alt={item.name} className="h-full w-full object-contain" />
+                        <img src={item.imageUrl} alt={item.name} loading="lazy" decoding="async" className="h-full w-full object-contain" />
                       ) : (
                         <span className="font-bold text-[10px] text-gray-400">{item.name.slice(0, 2)}</span>
                       )}
