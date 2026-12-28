@@ -123,6 +123,7 @@ router.get('/', async (req, res) => {
   }
 
   const variantConditions = {
+    deletedAt: null,
     status: 'ACTIVE'
   };
 
@@ -166,7 +167,7 @@ router.get('/', async (req, res) => {
         subcategory: { select: { name: true, slug: true } },
         brand: { select: { name: true, slug: true } },
         variants: {
-          where: { status: 'ACTIVE' },
+          where: { status: 'ACTIVE', deletedAt: null },
           orderBy: { price: 'asc' }
         }
       },
@@ -209,7 +210,7 @@ router.get('/:slug', async (req, res) => {
         subcategory: { select: { name: true, slug: true } },
         brand: { select: { name: true, slug: true } },
         variants: {
-          where: { status: 'ACTIVE' },
+          where: { status: 'ACTIVE', deletedAt: null },
           orderBy: { price: 'asc' }
         }
       }
@@ -265,6 +266,8 @@ router.get('/admin/all', authenticateToken, requireAdmin, async (req, res) => {
       {
         variants: {
           some: {
+            status: 'ACTIVE',
+            deletedAt: null,
             OR: [
               { attributeName: { contains: search, mode: 'insensitive' } },
               { attributeValue: { contains: search, mode: 'insensitive' } }
@@ -282,7 +285,7 @@ router.get('/admin/all', authenticateToken, requireAdmin, async (req, res) => {
         category: true,
         subcategory: true,
         brand: true,
-        variants: true
+        variants: { where: { status: 'ACTIVE', deletedAt: null } }
       },
       orderBy: { name: 'asc' }
     };
@@ -410,7 +413,7 @@ router.put('/:id', authenticateToken, requireAdmin, upload.single('image'), vali
   try {
     const oldProduct = await prisma.product.findUnique({
       where: { id },
-      include: { variants: true }
+      include: { variants: { where: { status: 'ACTIVE', deletedAt: null } } }
     });
     if (!oldProduct) {
       return res.status(404).json({
@@ -439,12 +442,42 @@ router.put('/:id', authenticateToken, requireAdmin, upload.single('image'), vali
       imageUrl = `/uploads/${req.file.filename}`;
     }
 
-    let variantsList = [];
-    if (req.body.variants) {
+    // Only an explicit, valid pack list can replace the current selection.
+    let variantsList;
+    if (req.body.variants !== undefined) {
       try {
-        variantsList = typeof req.body.variants === 'string' ? JSON.parse(req.body.variants) : req.body.variants;
-      } catch (e) {
-        variantsList = [];
+        const input = typeof req.body.variants === 'string' ? JSON.parse(req.body.variants) : req.body.variants;
+        if (!Array.isArray(input)) throw new TypeError('Expected a pack list');
+        variantsList = await yup.array().of(variantSchema.shape({
+          id: yup.string().uuid().optional(),
+          attributeName: yup.string().trim().required().default('Weight'),
+          attributeValue: yup.string().trim().required(),
+          status: yup.string().oneOf(['ACTIVE']).default('ACTIVE')
+        }).required()).min(1).validate(input, { stripUnknown: true });
+      } catch {
+        return res.status(422).json({
+          success: false,
+          error: { code: 'INVALID_VARIANTS', message: 'Provide at least one valid pack with a size, price and stock.' }
+        });
+      }
+
+      const sizes = new Set();
+      const ids = new Set(oldProduct.variants.map(v => v.id));
+      for (const v of variantsList) {
+        const key = JSON.stringify([v.attributeName.toLowerCase(), v.attributeValue.toLowerCase()]);
+        if (sizes.has(key)) {
+          return res.status(422).json({
+            success: false,
+            error: { code: 'DUPLICATE_VARIANT', message: 'Each pack size must be unique.' }
+          });
+        }
+        sizes.add(key);
+        if (v.id && !ids.delete(v.id)) {
+          return res.status(409).json({
+            success: false,
+            error: { code: 'STALE_VARIANT', message: 'Pack sizes have changed. Reload the product and try again.' }
+          });
+        }
       }
     }
 
@@ -466,91 +499,37 @@ router.put('/:id', authenticateToken, requireAdmin, upload.single('image'), vali
         }
       });
 
-      // 2. Sync variants if provided
-      if (Array.isArray(variantsList)) {
-        const validVariants = variantsList.filter(
-          (v) => v.attributeValue && !isNaN(parseFloat(v.price))
-        );
-
-        const activeVariantIds = [];
-
-        for (const v of validVariants) {
-          const priceNum = parseFloat(v.price);
-          const stockNum = !isNaN(parseInt(v.stock, 10)) ? parseInt(v.stock, 10) : 0;
-          const vStatus = v.status || 'ACTIVE';
-          const attrName = v.attributeName || 'Weight';
-          const attrVal = String(v.attributeValue).trim();
-
-          // Check if variant exists and belongs to this product
-          if (v.id && !String(v.id).startsWith('temp-') && !String(v.id).startsWith('var-')) {
-            const existingVar = await tx.variant.findFirst({
-              where: { id: v.id, productId: id }
+      if (variantsList) {
+        const omittedIds = new Set(oldProduct.variants.map(v => v.id));
+        for (const { id: variantId, ...data } of variantsList) {
+          if (variantId) {
+            await tx.variant.update({
+              where: { id: variantId, productId: id, status: 'ACTIVE', deletedAt: null },
+              data
             });
-            if (existingVar) {
-              const updated = await tx.variant.update({
-                where: { id: v.id },
-                data: {
-                  attributeName: attrName,
-                  attributeValue: attrVal,
-                  price: priceNum,
-                  stock: stockNum,
-                  status: vStatus,
-                  deletedAt: null,
-                  deletedBy: null
-                }
-              });
-              activeVariantIds.push(updated.id);
-              continue;
-            }
+            omittedIds.delete(variantId);
+          } else {
+            await tx.variant.create({ data: { ...data, productId: id } });
           }
-
-          // Otherwise create new variant
-          const created = await tx.variant.create({
-            data: {
-              productId: id,
-              attributeName: attrName,
-              attributeValue: attrVal,
-              price: priceNum,
-              stock: stockNum,
-              status: vStatus
-            }
-          });
-          activeVariantIds.push(created.id);
         }
 
-        // Soft delete variants omitted from the submitted form.
-        const omittedVariants = await tx.variant.findMany({
-          where: {
-            productId: id,
-            status: 'ACTIVE',
-            ...(activeVariantIds.length ? { id: { notIn: activeVariantIds } } : {})
-          },
-          select: { id: true }
-        });
-        if (omittedVariants.length > 0) {
+        if (omittedIds.size) {
           await tx.variant.updateMany({
-            where: {
-              productId: id,
-              id: { in: omittedVariants.map((variant) => variant.id) }
-            },
-            data: {
-              status: 'INACTIVE',
-              deletedAt: new Date(),
-              deletedBy: req.user.id
-            }
+            where: { productId: id, id: { in: [...omittedIds] }, status: 'ACTIVE', deletedAt: null },
+            data: { status: 'INACTIVE', deletedAt: new Date(), deletedBy: req.user.id }
           });
         }
       }
 
       // 3. Return full updated product with active variants
-      return await tx.product.findUnique({
+      return await tx.product.findFirst({
         where: { id },
         include: {
           category: { select: { name: true, slug: true } },
           subcategory: { select: { name: true, slug: true } },
           brand: { select: { name: true, slug: true } },
           variants: {
-            where: { status: 'ACTIVE' },
+            where: { status: 'ACTIVE', deletedAt: null },
             orderBy: { price: 'asc' }
           }
         }
@@ -669,7 +648,7 @@ router.post('/:productId/variants', authenticateToken, requireAdmin, validate(va
 
     // Check duplicate variant attributes on this product
     const duplicate = await prisma.variant.findFirst({
-      where: { productId, attributeName, attributeValue }
+      where: { productId, attributeName, attributeValue, status: 'ACTIVE' }
     });
 
     if (duplicate) {
@@ -748,6 +727,7 @@ router.put('/variants/:id', authenticateToken, requireAdmin, validate(variantSch
       where: {
         id: { not: id },
         productId: oldVariant.productId,
+        status: 'ACTIVE',
         attributeName,
         attributeValue
       }
