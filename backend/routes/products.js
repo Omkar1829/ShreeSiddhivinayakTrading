@@ -467,7 +467,7 @@ router.put('/:id', authenticateToken, requireAdmin, upload.single('image'), vali
       });
 
       // 2. Sync variants if provided
-      if (Array.isArray(variantsList) && variantsList.length > 0) {
+      if (Array.isArray(variantsList)) {
         const validVariants = variantsList.filter(
           (v) => v.attributeValue && !isNaN(parseFloat(v.price))
         );
@@ -494,7 +494,9 @@ router.put('/:id', authenticateToken, requireAdmin, upload.single('image'), vali
                   attributeValue: attrVal,
                   price: priceNum,
                   stock: stockNum,
-                  status: vStatus
+                  status: vStatus,
+                  deletedAt: null,
+                  deletedBy: null
                 }
               });
               activeVariantIds.push(updated.id);
@@ -516,15 +518,25 @@ router.put('/:id', authenticateToken, requireAdmin, upload.single('image'), vali
           activeVariantIds.push(created.id);
         }
 
-        // Deactivate variants not in the form
-        if (activeVariantIds.length > 0) {
+        // Soft delete variants omitted from the submitted form.
+        const omittedVariants = await tx.variant.findMany({
+          where: {
+            productId: id,
+            status: 'ACTIVE',
+            ...(activeVariantIds.length ? { id: { notIn: activeVariantIds } } : {})
+          },
+          select: { id: true }
+        });
+        if (omittedVariants.length > 0) {
           await tx.variant.updateMany({
             where: {
               productId: id,
-              id: { notIn: activeVariantIds }
+              id: { in: omittedVariants.map((variant) => variant.id) }
             },
             data: {
-              status: 'INACTIVE'
+              status: 'INACTIVE',
+              deletedAt: new Date(),
+              deletedBy: req.user.id
             }
           });
         }
